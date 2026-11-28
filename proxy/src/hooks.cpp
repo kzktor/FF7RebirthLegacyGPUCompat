@@ -612,6 +612,20 @@ static Scratch* AcquireScratch(void* alloc, Scratch** last, EmuRes& r, RetryStat
     ++r.calls;
     ++retry->calls, retry->passCalls += *passes;
     *slot = UINT_MAX;
+    if (!g_cfg.observeDemand) {  // fixed scratch: no per-call readback copies
+        if (!alloc) {
+            if (*last != sc) ++sc->refs, *last = sc;
+            ++r.unobserved;
+            return sc;
+        }
+        AllocWork& w = g_allocWork[alloc];
+        if (*last != sc) {
+            w.held.push_back(sc);
+            ++sc->refs;
+            *last = sc;
+        }
+        return sc;
+    }
     if (!alloc) {  // no completion point is known: hold it for good
         if (*last != sc) ++sc->refs, *last = sc;
         ++r.unobserved;
@@ -2270,8 +2284,8 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: explicit UAV barrier before the emulated indirect draw (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s",
-            g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-");
+        Log("patch: explicit UAV barrier before the emulated indirect draw (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d",
+            g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-", g_cfg.observeDemand);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

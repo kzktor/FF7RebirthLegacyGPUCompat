@@ -61,6 +61,7 @@ struct Config {
     int emuTrace;              // log every emulated mesh call (very verbose, for hang localization)
     char skipEmuMs[33];        // drop emulation for one mesh shader hash (diagnostic bisect)
     int observeDemand;         // record per-call header readbacks to adapt the scratch size
+    int emuMaxCallsPerSecond;  // 0 = unlimited; otherwise throttle emulated call submission
     int meshPerformanceDiagnostics;  // fence-verified GPU samples of emulated calls (1 sampled, 2 every call)
     int passPerformanceDiagnostics;  // seconds between sampled windows of per-pass GPU timestamps (0 off)
     int passResourceDiagnostics;     // 1: F12 opens a pass window that also logs targets and barriers and dumps textures

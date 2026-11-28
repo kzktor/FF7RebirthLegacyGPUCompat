@@ -115,6 +115,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         GetPrivateProfileStringW(L"legacygpu", L"SkipEmuMS", L"", skip, 64, ini);
         WideCharToMultiByte(CP_UTF8, 0, skip, -1, g_cfg.skipEmuMs, sizeof(g_cfg.skipEmuMs), nullptr, nullptr);
         g_cfg.observeDemand = GetPrivateProfileIntW(L"legacygpu", L"MeshObserveDemand", 1, ini);
+        g_cfg.emuMaxCallsPerSecond = GetPrivateProfileIntW(L"legacygpu", L"EmuMaxCallsPerSecond", 0, ini);
         g_cfg.meshPerformanceDiagnostics = GetPrivateProfileIntW(L"legacygpu", L"MeshPerformanceDiagnostics", 0, ini);
         g_cfg.passPerformanceDiagnostics = GetPrivateProfileIntW(L"legacygpu", L"PassPerformanceDiagnostics", 0, ini);
         g_cfg.passResourceDiagnostics = GetPrivateProfileIntW(L"legacygpu", L"PassResourceDiagnostics", 0, ini);

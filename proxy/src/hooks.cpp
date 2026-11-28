@@ -1655,6 +1655,17 @@ static void ScratchBarrier(CL* cl, const Scratch& sc, D3D12_RESOURCE_STATES from
     cl->ResourceBarrier(1, &b);
 }
 
+// The converted MS writes the header (indirect draw arguments), the indices and the vertices
+// through a UAV. The transition out of UNORDERED_ACCESS is the state change, but it is not a
+// guarantee to every driver that the UAV writes are visible to the indexed draw that follows.
+// Make that visibility explicit; without it AMD's display driver can consume stale arguments.
+static void ScratchUavBarrier(CL* cl, const Scratch& sc) {
+    D3D12_RESOURCE_BARRIER b = {};
+    b.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    b.UAV.pResource = sc.res;
+    cl->ResourceBarrier(1, &b);
+}
+
 // Records the emulation of one mesh dispatch, indirect when args is set: reset the scratch
 // counters, run the converted MS on the compute variant of the bound root signature with the
 // game's graphics root arguments, draw the result, then restore the state it changed.
@@ -1731,6 +1742,7 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     else
         o_Dispatch(cl, x, y, z);
     if (sampled) MeshProfDispatch(cl, prof, false);
+    ScratchUavBarrier(cl, sc);
     barrier(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, read);
     o_SetPipelineState(cl, e->gfx);
     o_SetRootView[0][1](cl, e->param, sc.va + sc.vbOff);
@@ -2213,6 +2225,7 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
+        Log("patch: explicit UAV barrier before the emulated indirect draw (Vega TDR workaround)");
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

@@ -1687,6 +1687,16 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     UINT passes;
     const Scratch& sc = *AcquireScratch(s->alloc, &s->lastScratch, r, e->retry,
                                        (UINT)std::max<UINT64>(1, groups), &passes, &slot);
+    if (g_cfg.emuTrace) {
+        static std::atomic<unsigned long long> seq{0};
+        unsigned long long n = ++seq;
+        if (args)
+            Log("EMUCALL #%llu MS=%s src=EI maxCount=%u argsOff=%llu count=%p countOff=%llu passes=%u slot=%u scratch=%llu",
+                n, e->retry->ms, maxCount, argsOff, (void*)count, countOff, passes, slot, sc.bytes);
+        else
+            Log("EMUCALL #%llu MS=%s src=direct groups=%llu x=%u y=%u z=%u passes=%u slot=%u scratch=%llu",
+                n, e->retry->ms, groups, x, y, z, passes, slot, sc.bytes);
+    }
     MeshProfSample prof;
     bool sampled = e->prof && MeshProfBegin(cl, e->prof, args != nullptr, x, y, z, passes, &prof);
     auto barrier = [&](D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) { ScratchBarrier(cl, sc, from, to); };
@@ -2225,7 +2235,8 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: explicit UAV barrier before the emulated indirect draw (Vega TDR workaround)");
+        Log("patch: explicit UAV barrier before the emulated indirect draw (Vega TDR workaround), EmuTrace=%d",
+            g_cfg.emuTrace);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

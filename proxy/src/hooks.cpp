@@ -1666,6 +1666,26 @@ static void ScratchUavBarrier(CL* cl, const Scratch& sc) {
     cl->ResourceBarrier(1, &b);
 }
 
+// Reads the group counts an ExecuteIndirect record points at when the game keeps the argument
+// buffer in an upload heap. Returns false for a default-heap buffer (not CPU-readable).
+static bool ReadIndirectGroups(ID3D12Resource* args, UINT64 off, UINT groups[3], int* heapType) {
+    *heapType = -1;
+    if (!args) return false;
+    D3D12_HEAP_PROPERTIES hp = {};
+    D3D12_HEAP_FLAGS hf = {};
+    if (FAILED(args->GetHeapProperties(&hp, &hf))) return false;
+    *heapType = (int)hp.Type;
+    if (hp.Type != D3D12_HEAP_TYPE_UPLOAD) return false;
+    if (off + 12 > args->GetDesc().Width) return false;
+    D3D12_RANGE read = {(SIZE_T)off, (SIZE_T)off + 12};
+    void* p = nullptr;
+    if (FAILED(args->Map(0, &read, &p)) || !p) return false;
+    memcpy(groups, (const unsigned char*)p + off, 12);
+    D3D12_RANGE written = {0, 0};
+    args->Unmap(0, &written);
+    return true;
+}
+
 // Records the emulation of one mesh dispatch, indirect when args is set: reset the scratch
 // counters, run the converted MS on the compute variant of the bound root signature with the
 // game's graphics root arguments, draw the result, then restore the state it changed.
@@ -1690,12 +1710,21 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     if (g_cfg.emuTrace) {
         static std::atomic<unsigned long long> seq{0};
         unsigned long long n = ++seq;
-        if (args)
-            Log("EMUCALL #%llu MS=%s src=EI maxCount=%u argsOff=%llu count=%p countOff=%llu passes=%u slot=%u scratch=%llu",
-                n, e->retry->ms, maxCount, argsOff, (void*)count, countOff, passes, slot, sc.bytes);
-        else
+        if (args) {
+            UINT g[3] = {};
+            int heap = -1;
+            bool got = ReadIndirectGroups(args, argsOff, g, &heap);
+            if (got)
+                Log("EMUCALL #%llu MS=%s src=EI maxCount=%u argsOff=%llu count=%p countOff=%llu groups=(%u,%u,%u) argsHeap=%d passes=%u slot=%u scratch=%llu",
+                    n, e->retry->ms, maxCount, argsOff, (void*)count, countOff, g[0], g[1], g[2], heap, passes, slot,
+                    sc.bytes);
+            else
+                Log("EMUCALL #%llu MS=%s src=EI maxCount=%u argsOff=%llu count=%p countOff=%llu groups=? argsHeap=%d passes=%u slot=%u scratch=%llu",
+                    n, e->retry->ms, maxCount, argsOff, (void*)count, countOff, heap, passes, slot, sc.bytes);
+        } else {
             Log("EMUCALL #%llu MS=%s src=direct groups=%llu x=%u y=%u z=%u passes=%u slot=%u scratch=%llu",
                 n, e->retry->ms, groups, x, y, z, passes, slot, sc.bytes);
+        }
     }
     MeshProfSample prof;
     bool sampled = e->prof && MeshProfBegin(cl, e->prof, args != nullptr, x, y, z, passes, &prof);

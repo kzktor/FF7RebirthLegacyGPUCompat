@@ -1221,7 +1221,11 @@ static void LogRootSignature(const D3D12_VERSIONED_ROOT_SIGNATURE_DESC* v, size_
 // the converted MS: the same parameters with ALL visibility, plus the scratch UAV (u0 space999)
 // at the same index. Parameters the MS can't see move to register space visibility * 0x10000
 // there, so their registers can't collide with the MS's.
-static constexpr UINT kMovedSpace = 0x10000;
+// Parameters the MESH stage cannot see are moved out of the way in the compute variant. Keep the
+// moved register spaces inside 16 bits: 0x10000 * visibility can wrap in a driver's space field
+// (AMD's DXIL/driver path) and collide with space-0 parameters, corrupting the converted MS's
+// bindings. The moved parameters are unused by the converted CS.
+static constexpr UINT kMovedSpace = 0x1000;
 
 static ID3D12RootSignature* CreateComputeRS(ID3D12Device* dev, UINT mask, D3D12_VERSIONED_ROOT_SIGNATURE_DESC v,
                                             size_t samplerStride, bool log) {
@@ -2331,8 +2335,8 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + dedicated DRAW_INDEXED args + scratch always COMMON + ring=%d (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
-            g_cfg.meshScratchRing, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
+        Log("patch: UAV barrier + args buffer + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
+            g_cfg.meshScratchRing, kMovedSpace, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
             g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));

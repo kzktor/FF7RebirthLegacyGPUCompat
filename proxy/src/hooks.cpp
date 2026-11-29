@@ -962,7 +962,9 @@ static HRESULT CreateEmuPso(ID3D12Device2* dev, std::vector<unsigned char> s, co
             UINT topo[2] ={D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PRIMITIVE_TOPOLOGY, D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE};
             s.insert(s.end(), (unsigned char*)topo, (unsigned char*)(topo + 2));
         }
-        if (g_cfg.emuMinimalRS && res->minimalRS && val[0])  // diagnostic: no game parameters at all
+        if (g_cfg.emuNoVBRS && ers.computeSafe && val[0])  // diagnostic: game params, no VB SRV
+            *(ID3D12RootSignature**)(s.data() + val[0]) = ers.computeSafe;
+        else if (g_cfg.emuMinimalRS && res->minimalRS && val[0])  // diagnostic: no parameters at all
             *(ID3D12RootSignature**)(s.data() + val[0]) = res->minimalRS;
         D3D12_PIPELINE_STATE_STREAM_DESC gd = {s.size(), s.data()};
         hr = o_CreatePipelineState(dev, &gd, IID_PPV_ARGS(&gfx));
@@ -1820,7 +1822,8 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
         return false;
     }
     if (g_cfg.emuDirectProbe) {  // diagnostic: the PSO/RT/state path only, no IB/args/scratch
-        ID3D12RootSignature* minimal = e->res ? e->res->minimalRS : nullptr;
+        ID3D12RootSignature* minimal = g_cfg.emuNoVBRS ? ComputeSafeFor(e->rs)
+                                                       : (e->res ? e->res->minimalRS : nullptr);
         if (minimal) o_SetRootSignature[0](cl, minimal);
         o_SetPipelineState(cl, e->gfx);
         o_IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -2454,10 +2457,11 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d NoDraw=%d TrivialPS=%d TrivialVS=%d DirectProbe=%d MinimalRS=%d",
+        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d NoDraw=%d TrivialPS=%d TrivialVS=%d DirectProbe=%d MinimalRS=%d NoVBRS=%d",
             g_cfg.meshScratchRing, kMovedSpace, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
             g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond, g_cfg.emuDropEveryN, g_cfg.emuNoDraw,
-            g_cfg.emulateTrivialPS, g_cfg.emulateTrivialVS, g_cfg.emuDirectProbe, g_cfg.emuMinimalRS);
+            g_cfg.emulateTrivialPS, g_cfg.emulateTrivialVS, g_cfg.emuDirectProbe, g_cfg.emuMinimalRS,
+            g_cfg.emuNoVBRS);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

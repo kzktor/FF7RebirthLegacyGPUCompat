@@ -1807,6 +1807,10 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
             }
         }
     }
+    if (g_cfg.emuDropEveryN > 0) {
+        static std::atomic<unsigned long long> n{0};
+        if ((++n % (unsigned)g_cfg.emuDropEveryN) == 0) return false;
+    }
     if (s->root[0].rs != e->rs) return false;
     // Queues identify groups, not indirect records with separate dispatch contexts.
     if (args && maxCount > 1) {
@@ -2407,9 +2411,9 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
+        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d",
             g_cfg.meshScratchRing, kMovedSpace, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
-            g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond);
+            g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond, g_cfg.emuDropEveryN);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

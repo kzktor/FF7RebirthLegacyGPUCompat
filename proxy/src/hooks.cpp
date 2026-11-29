@@ -1857,8 +1857,9 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
         return false;
     }
     if (g_cfg.emuDirectProbe) {  // diagnostic: the PSO/RT/state path only, no IB/args/scratch
-        ID3D12RootSignature* minimal = g_cfg.emuNoVBRS ? ComputeSafeFor(e->rs)
-                                                       : (e->res ? e->res->minimalRS : nullptr);
+        ID3D12RootSignature* minimal =
+            g_cfg.emuNoVBRS ? ComputeSafeFor(e->rs)
+                            : (g_cfg.emuMinimalRS && e->res ? e->res->minimalRS : nullptr);
         if (minimal) o_SetRootSignature[0](cl, minimal);
         o_SetPipelineState(cl, e->gfx);
         o_IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1998,6 +1999,7 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     }
     if (g_cfg.emuIndexedProbe) {  // diagnostic: the scratch IB without the indirect draw/args
         o_SetPipelineState(cl, e->gfx);
+        o_SetRootView[0][1](cl, e->param, sc.va + sc.vbOff);  // the real VS reads this
         UINT probeIb = (UINT)std::min<UINT64>((UINT64)sc.icap * 4, 64ull << 20);
         D3D12_INDEX_BUFFER_VIEW ib = {sc.va + kIbOff, probeIb, DXGI_FORMAT_R32_UINT};
         o_IASetIndexBuffer(cl, &ib);
@@ -2011,6 +2013,7 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     if (g_cfg.emuFixedArgsProbe) {  // diagnostic: EI with a known 3-index args buffer
         if (!r.fixedArgs) return false;
         o_SetPipelineState(cl, e->gfx);
+        o_SetRootView[0][1](cl, e->param, sc.va + sc.vbOff);  // the real VS reads this
         UINT probeIb = (UINT)std::min<UINT64>((UINT64)sc.icap * 4, 64ull << 20);
         D3D12_INDEX_BUFFER_VIEW ib = {sc.va + kIbOff, probeIb, DXGI_FORMAT_R32_UINT};
         o_IASetIndexBuffer(cl, &ib);

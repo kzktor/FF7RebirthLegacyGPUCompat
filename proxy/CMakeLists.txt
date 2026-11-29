@@ -32,10 +32,15 @@ add_custom_command(
   COMMAND ${CMAKE_COMMAND} -E make_directory ${GEN}
   COMMAND ${DXC} -nologo -T ps_6_6 -E main -Vn g_emptyPS -Fh ${GEN}/empty_ps.h ${CMAKE_CURRENT_SOURCE_DIR}/shaders/empty_ps.hlsl
   DEPENDS shaders/empty_ps.hlsl)
+add_custom_command(
+  OUTPUT ${GEN}/empty_vs.h
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${GEN}
+  COMMAND ${DXC} -nologo -T vs_6_6 -E main -Vn g_emptyVS -Fh ${GEN}/empty_vs.h ${CMAKE_CURRENT_SOURCE_DIR}/shaders/empty_vs.hlsl
+  DEPENDS shaders/empty_vs.hlsl)
 
 add_library(d3d12proxy SHARED
   src/proxy.cpp src/hooks.cpp src/meshprof.cpp src/generate.cpp src/vtidx.c src/exports.asm src/d3d12.def
-  ${GEN}/empty_cs.h ${GEN}/empty_ps.h)
+  ${GEN}/empty_cs.h ${GEN}/empty_ps.h ${GEN}/empty_vs.h)
 set_target_properties(d3d12proxy PROPERTIES OUTPUT_NAME d3d12)
 target_include_directories(d3d12proxy PRIVATE ${GEN})
 target_compile_definitions(d3d12proxy PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)

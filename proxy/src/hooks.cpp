@@ -336,6 +336,8 @@ struct EmuRes {  // per device
     bool ready = false;  // under g_tokenMutex
     // Under g_scratchMutex:
     Scratch* cur = nullptr;
+    std::vector<Scratch*> ring;  // fixed scratches rotated per call when MeshScratchRing > 1
+    size_t ringNext = 0;
     std::vector<UINT> freeObs;
     UINT64 needIdx = 0, needVtx = 0;  // largest bytes one call requested in the current window
     ULONGLONG windowStart = 0, retryAt = 0, lastResize = 0;
@@ -597,10 +599,20 @@ static EmuRes* EmuResources(ID3D12Device* dev) {
         UINT64 bytes, vbOff;
         UINT icap;
         PlanLayout(0, 0, (UINT64)g_cfg.meshScratchMinMiB << 20, &bytes, &icap, &vbOff);
-        if (!(sc = CreateScratch(r, bytes, icap, vbOff))) hr = E_OUTOFMEMORY;
+        UINT n = (UINT)std::max(1, std::min(8, g_cfg.meshScratchRing));
+        for (UINT i = 0; i < n && SUCCEEDED(hr); ++i) {
+            Scratch* s = CreateScratch(r, bytes, icap, vbOff);
+            if (s) r.ring.push_back(s);
+            else hr = E_OUTOFMEMORY;
+        }
+        if (SUCCEEDED(hr) && !r.ring.empty()) sc = r.ring[0];
+        else {
+            for (Scratch* s : r.ring) FreeScratch(s);
+            r.ring.clear();
+        }
     }
-    Log("mesh emulation resources for device %p: hr=0x%08lx scratch=%llu bytes (indices %u, vertex region %llu bytes)",
-        dev, hr, sc ? sc->bytes : 0, sc ? sc->icap : 0, sc ? sc->bytes - sc->vbOff : 0);
+    Log("mesh emulation resources for device %p: hr=0x%08lx scratch=%llu bytes (indices %u, vertex region %llu bytes) ring=%zu",
+        dev, hr, sc ? sc->bytes : 0, sc ? sc->icap : 0, sc ? sc->bytes - sc->vbOff : 0, r.ring.size());
     if (FAILED(hr)) return nullptr;  // retried on the next PSO
     {
         std::lock_guard<std::mutex> scratchLock(g_scratchMutex);
@@ -617,7 +629,7 @@ static EmuRes* EmuResources(ID3D12Device* dev) {
 static Scratch* AcquireScratch(void* alloc, Scratch** last, EmuRes& r, RetryState* retry, UINT maxPasses,
                                 UINT* passes, UINT* slot) {
     std::lock_guard<std::mutex> lock(g_scratchMutex);
-    Scratch* sc = r.cur;
+    Scratch* sc = r.ring.size() > 1 ? r.ring[r.ringNext++ % r.ring.size()] : r.cur;
     *passes = std::min(retry->passes, maxPasses);
     ++r.calls;
     ++retry->calls, retry->passCalls += *passes;
@@ -669,6 +681,7 @@ static UINT PassesFor(const Scratch& sc, UINT64 idx, UINT64 vtx) {
 
 // Needs are judged against the current scratch, which later calls use, not the one this call ran on.
 static void Observe(EmuRes& r, const UINT* h, RetryState& retry, UINT recordedPasses) {  // under g_scratchMutex
+    if (!g_cfg.observeDemand || g_cfg.meshScratchRing > 1) return;  // fixed-ring scratch has no feedback sizing
     if (!h[8] || !h[10]) { ++r.unobserved; return; }  // e.g. a predicated-off feedback copy
     UINT64 idx = ((UINT64)h[7] + h[6]) * 4, vtx = (UINT64)h[5] * h[11];
     r.needIdx = std::max(r.needIdx, idx), r.needVtx = std::max(r.needVtx, vtx);
@@ -698,6 +711,7 @@ static void Observe(EmuRes& r, const UINT* h, RetryState& retry, UINT recordedPa
 
 // Under g_scratchMutex through lock; unlocks while a replacement is created.
 static void MaybeResize(EmuRes& r, std::unique_lock<std::mutex>& lock, std::vector<Scratch*>& release) {
+    if (!g_cfg.observeDemand || g_cfg.meshScratchRing > 1) return;  // fixed-ring scratch: no resizing
     ULONGLONG now = GetTickCount64();
     if (r.resizing || !r.cur || now < r.retryAt) return;
     const Scratch& c = *r.cur;
@@ -2317,9 +2331,9 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + dedicated DRAW_INDEXED args + scratch always COMMON (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
-            g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-", g_cfg.observeDemand,
-            g_cfg.emuMaxCallsPerSecond);
+        Log("patch: UAV barrier + dedicated DRAW_INDEXED args + scratch always COMMON + ring=%d (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
+            g_cfg.meshScratchRing, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
+            g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

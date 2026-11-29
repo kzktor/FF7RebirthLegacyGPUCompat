@@ -1974,7 +1974,10 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     cl->ResourceBarrier(1, &ab);
     o_SetPipelineState(cl, e->gfx);
     o_SetRootView[0][1](cl, e->param, sc.va + sc.vbOff);
-    D3D12_INDEX_BUFFER_VIEW ib = {sc.va + kIbOff, sc.icap * 4, DXGI_FORMAT_R32_UINT};
+    // The whole index capacity is 357 MiB for the fixed 1 GiB scratch. Handing the IA an IB view
+    // that large makes some AMD drivers stall; the observed peak index demand is ~40 MiB.
+    UINT ibBytes = (UINT)std::min<UINT64>((UINT64)sc.icap * 4, 64ull << 20);
+    D3D12_INDEX_BUFFER_VIEW ib = {sc.va + kIbOff, ibBytes, DXGI_FORMAT_R32_UINT};
     o_IASetIndexBuffer(cl, &ib);
     o_IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if (sampled) MeshProfPreDraw(cl, prof);

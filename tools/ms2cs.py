@@ -872,10 +872,17 @@ def convert_cs(ll, info, vector_stores=True):
     return ll.rstrip('\n') + '\n' + '\n'.join(new_md) + '\n'
 
 
+# Conservative vertex-region bound baked into the generated VS. The fixed 1 GiB scratch has a larger
+# vertex region (~683 MiB); an index beyond this bound is clamped to record 0 instead of reading past
+# the resource. The raw root SRV has no hardware bounds, and an out-of-bounds fetch can hang AMD GPUs.
+VS_VERTEX_BYTES = 600 << 20
+
+
 def vs_source(outputs, attrs=(), half=()):
     """Fetch VS. Per-primitive attributes follow the vertex fields, as in the pixel shaders' input structs; they
     are read from the record a REC_FLAG index points at (the provoking vertex) and are 0 elsewhere."""
     stride = stride_of(outputs, half)
+    maxvid = (VS_VERTEX_BYTES // (32 * stride)) * 32 if stride else 0
     head, tail = block_layout(stride)
     offsets = packed_offsets(outputs, half)
     rec = {k: 4 + v for k, v in packed_offsets(attrs).items()}
@@ -923,15 +930,15 @@ def vs_source(outputs, attrs=(), half=()):
     if not attrs:
         return ('ByteAddressBuffer VB : register(t0, space999);\n'
                 'struct VOut {\n%s\n};\n'
-                'VOut main(uint vid : SV_VertexID) {\n  VOut o;\n  %s\n%s\n  return o;\n}\n'
-                % ('\n'.join(fields), bases('b', 'vid'), '\n'.join(loads)))
+                'VOut main(uint vid : SV_VertexID) {\n  VOut o;\n  if (vid >= 0x%xu) vid = 0;\n  %s\n%s\n  return o;\n}\n'
+                % ('\n'.join(fields), maxvid, bases('b', 'vid'), '\n'.join(loads)))
     return ('ByteAddressBuffer VB : register(t0, space999);\n'
             'struct VOut {\n%s\n};\n'
             'VOut main(uint id : SV_VertexID) {\n  VOut o = (VOut)0;\n  uint vid = id;\n'
-            '  [branch] if (id >= 0x%xu) {\n    uint ri = id & 0x%xu;\n    %s\n    vid = VB.Load(%s);\n%s\n  }\n'
-            '  %s\n%s\n  return o;\n}\n'
-            % ('\n'.join(fields), REC_FLAG, REC_FLAG - 1, bases('r', 'ri'), at('r', 0), '\n'.join(rec_loads),
-               bases('b', 'vid'), '\n'.join(loads)))
+            '  [branch] if (id >= 0x%xu) {\n    uint ri = id & 0x%xu;\n    if (ri >= 0x%xu) ri = 0;\n    %s\n    vid = VB.Load(%s);\n    if (vid >= 0x%xu) vid = 0;\n%s\n  }\n'
+            '  if (vid >= 0x%xu) vid = 0;\n  %s\n%s\n  return o;\n}\n'
+            % ('\n'.join(fields), REC_FLAG, REC_FLAG - 1, maxvid, bases('r', 'ri'), at('r', 0), maxvid,
+               '\n'.join(rec_loads), maxvid, bases('b', 'vid'), '\n'.join(loads)))
 
 
 def sig_key(outputs):

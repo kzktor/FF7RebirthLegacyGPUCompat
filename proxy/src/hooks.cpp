@@ -303,6 +303,7 @@ static constexpr UINT kObsSlots = 16384;  // header readbacks awaiting their all
 struct EmuRS {
     ID3D12RootSignature* compute;
     UINT param;  // index of the VB SRV (graphics) and scratch UAV (compute)
+    ID3D12RootSignature* computeSafe;  // game parameters, no VB SRV, for compute PSOs using this RS
 };
 struct EmuRes;
 struct RetryState {
@@ -1032,6 +1033,8 @@ static void ReplaceStreamShaders(const D3D12_PIPELINE_STATE_STREAM_DESC* d, cons
     }
 }
 
+static ID3D12RootSignature* ComputeSafeFor(void* rs);  // defined with the root-signature rewrite
+
 static HRESULT STDMETHODCALLTYPE H_CreatePipelineState(ID3D12Device2* dev, const D3D12_PIPELINE_STATE_STREAM_DESC* d,
                                                        REFIID riid, void** out) {
     D3D12_SHADER_BYTECODE sh[26] = {};
@@ -1054,6 +1057,27 @@ static HRESULT STDMETHODCALLTYPE H_CreatePipelineState(ID3D12Device2* dev, const
         if (FirstTime("MS", ms))
             Log("MS PSO nativeBypassed=%d hr=0x%08lx MS=%s AS=%s PS=%s", routeMesh, hr, ms.s,
                 ShaderHash(sh[24]).s, ShaderHash(sh[2]).s);
+    }
+    // A game compute PSO can share a root signature we rewrote for mesh emulation. The extra
+    // VERTEX-visible VB SRV is unnecessary for a compute shader; on AMD the driver can reject the
+    // whole compute PSO with E_INVALIDARG. Retry with the game-parameter-only variant.
+    if (FAILED(hr) && out && !mesh && parsed && val[0] && sh[6].pShaderBytecode) {
+        ID3D12RootSignature* rs = *(ID3D12RootSignature**)(begin + val[0]);
+        if (ID3D12RootSignature* safe = ComputeSafeFor(rs)) {
+            if (stream.empty()) stream.assign(begin, end);
+            memcpy(stream.data() + val[0], &safe, sizeof(safe));
+            D3D12_PIPELINE_STATE_STREAM_DESC sc = *d;
+            sc.pPipelineStateSubobjectStream = stream.data();
+            HRESULT retry = o_CreatePipelineState(dev, &sc, riid, out);
+            if (SUCCEEDED(retry)) {
+                PassProfTagPso(*out, sh[6]);
+                static std::atomic<bool> logged{false};
+                if (!logged.exchange(true))
+                    Log("retried compute PSO with compute-safe root signature CS=%s", ShaderHash(sh[6]).s);
+                return retry;
+            }
+            hr = retry;
+        }
     }
     if (FAILED(hr) && out) {
         ++s_psoFailed;
@@ -1291,16 +1315,25 @@ static ID3D12RootSignature* CreateComputeRS(ID3D12Device* dev, UINT mask, D3D12_
     return rs;
 }
 
-static void RegisterEmuRS(void* created, ID3D12RootSignature* compute, UINT param) {
+static void RegisterEmuRS(void* created, ID3D12RootSignature* compute, UINT param,
+                          ID3D12RootSignature* computeSafe = nullptr) {
     ID3D12RootSignature* rs = nullptr;
     ((IUnknown*)created)->QueryInterface(IID_PPV_ARGS(&rs));  // this reference keeps it alive
     std::unique_lock<std::shared_mutex> lock(g_emuMutex);
-    if (rs && g_emuRS.emplace(rs, EmuRS{compute, param}).second) {
+    if (rs && g_emuRS.emplace(rs, EmuRS{compute, param, computeSafe}).second) {
         ++s_emuRootSignatures;
         return;
     }
-    compute->Release();  // the runtime handed out the same signature again
+    if (compute) compute->Release();  // the runtime handed out the same signature again
+    if (computeSafe) computeSafe->Release();
     if (rs) rs->Release();
+}
+
+static ID3D12RootSignature* ComputeSafeFor(void* rs) {
+    if (!rs) return nullptr;
+    std::shared_lock<std::shared_mutex> lock(g_emuMutex);
+    auto it = g_emuRS.find(rs);
+    return it != g_emuRS.end() ? it->second.computeSafe : nullptr;
 }
 
 static HRESULT RetryRootSignature(ID3D12Device* dev, UINT mask, const void* blob, SIZE_T len, REFIID riid, void** out,
@@ -1407,7 +1440,21 @@ static HRESULT RetryRootSignature(ID3D12Device* dev, UINT mask, const void* blob
         if (err) err->Release();
         if (pass == 0 && SUCCEEDED(hr)) {
             if (requireEmulation) Log("registered proactive mesh emulation root signature");
-            RegisterEmuRS(*out, compute, param);
+            // The same rewritten root signature is used by the game's compute PSOs. Give them a
+            // variant without the VERTEX-only VB SRV; the game parameters are unchanged.
+            ID3D12RootSignature* safe = nullptr;
+            if (compute) {
+                D3D12_VERSIONED_ROOT_SIGNATURE_DESC sv = v;
+                sv.Desc_1_1.NumParameters = param;
+                sv.Desc_1_1.pParameters = params.data();
+                sv.Desc_1_1.Flags = d.Flags;
+                ID3DBlob *sb = nullptr, *se = nullptr;
+                if (SUCCEEDED(serialize(&sv, &sb, &se)))
+                    o_CreateRootSignature(dev, mask, sb->GetBufferPointer(), sb->GetBufferSize(), IID_PPV_ARGS(&safe));
+                if (sb) sb->Release();
+                if (se) se->Release();
+            }
+            RegisterEmuRS(*out, compute, param, safe);
             compute = nullptr;
             break;
         }

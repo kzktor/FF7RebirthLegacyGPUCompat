@@ -123,6 +123,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         if (g_cfg.emuDropEveryN < 0) g_cfg.emuDropEveryN = 0;
         g_cfg.emuNoDraw = GetPrivateProfileIntW(L"legacygpu", L"EmuNoDraw", 0, ini);
         g_cfg.emuIndexedProbe = GetPrivateProfileIntW(L"legacygpu", L"EmuIndexedProbe", 0, ini);
+        g_cfg.emuFixedArgsProbe = GetPrivateProfileIntW(L"legacygpu", L"EmuFixedArgsProbe", 0, ini);
         g_cfg.emulateTrivialPS = GetPrivateProfileIntW(L"legacygpu", L"EmuTrivialPS", 0, ini);
         g_cfg.emulateTrivialVS = GetPrivateProfileIntW(L"legacygpu", L"EmuTrivialVS", 0, ini);
         g_cfg.emuDirectProbe = GetPrivateProfileIntW(L"legacygpu", L"EmuDirectProbe", 0, ini);

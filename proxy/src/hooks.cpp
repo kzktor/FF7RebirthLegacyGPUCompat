@@ -336,6 +336,7 @@ struct EmuRes {  // per device
     ID3D12RootSignature* minimalRS = nullptr;  // diagnostic PSO: no parameters at all
     ID3D12CommandSignature* drawSig = nullptr;
     ID3D12CommandSignature* gameDrawSig = nullptr;  // the game's DRAW_INDEXED signature if it made one
+    ID3D12Resource* fixedArgs = nullptr;  // upload buffer holding a known 3-index DRAW_INDEXED argument
     ID3D12CommandSignature* retrySig = nullptr;
     ID3D12Resource* retryArgs = nullptr;  // separate from the UAV scratch during retry dispatch
     ID3D12Resource* obs = nullptr;  // kObsSlots headers
@@ -615,6 +616,21 @@ static EmuRes* EmuResources(ID3D12Device* dev) {
             dev->CreateRootSignature(0, blob->GetBufferPointer(), blob->GetBufferSize(), IID_PPV_ARGS(&r.minimalRS));
         if (blob) blob->Release();
         if (err) err->Release();
+    }
+    if (SUCCEEDED(hr) && !r.fixedArgs) {
+        D3D12_HEAP_PROPERTIES upload = {D3D12_HEAP_TYPE_UPLOAD};
+        D3D12_RESOURCE_DESC rd = {D3D12_RESOURCE_DIMENSION_BUFFER, 0, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), 1, 1, 1,
+                                  DXGI_FORMAT_UNKNOWN, {1, 0}, D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+        hr = dev->CreateCommittedResource(&upload, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_GENERIC_READ,
+                                          nullptr, IID_PPV_ARGS(&r.fixedArgs));
+        if (SUCCEEDED(hr)) {
+            void* p = nullptr;
+            if (SUCCEEDED(r.fixedArgs->Map(0, nullptr, &p))) {
+                D3D12_DRAW_INDEXED_ARGUMENTS a = {3, 1, 0, 0, 0};
+                memcpy(p, &a, sizeof(a));
+                r.fixedArgs->Unmap(0, nullptr);
+            }
+        }
     }
     if (SUCCEEDED(hr) && !r.obs) {
         D3D12_HEAP_PROPERTIES readback = {D3D12_HEAP_TYPE_READBACK};
@@ -1992,6 +2008,26 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
         if (pass + 1 == passes) barrier(read, D3D12_RESOURCE_STATE_COMMON);
         return true;
     }
+    if (g_cfg.emuFixedArgsProbe) {  // diagnostic: EI with a known 3-index args buffer
+        if (!r.fixedArgs) return false;
+        o_SetPipelineState(cl, e->gfx);
+        UINT probeIb = (UINT)std::min<UINT64>((UINT64)sc.icap * 4, 64ull << 20);
+        D3D12_INDEX_BUFFER_VIEW ib = {sc.va + kIbOff, probeIb, DXGI_FORMAT_R32_UINT};
+        o_IASetIndexBuffer(cl, &ib);
+        o_IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        D3D12_RESOURCE_BARRIER fb = {};
+        fb.Transition = {r.fixedArgs, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_GENERIC_READ,
+                         D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT};
+        cl->ResourceBarrier(1, &fb);
+        o_ExecuteIndirect(cl, r.gameDrawSig ? r.gameDrawSig : r.drawSig, 1, r.fixedArgs, 0, nullptr, 0);
+        fb.Transition.StateBefore = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+        fb.Transition.StateAfter = D3D12_RESOURCE_STATE_GENERIC_READ;
+        cl->ResourceBarrier(1, &fb);
+        o_IASetIndexBuffer(cl, s->hasIb ? &s->ib : nullptr);
+        if (s->topo) o_IASetPrimitiveTopology(cl, s->topo);
+        if (pass + 1 == passes) barrier(read, D3D12_RESOURCE_STATE_COMMON);
+        return true;
+    }
     // The DRAW_INDEXED arguments live in the scratch header, which is also the index buffer and
     // the vertex SRV. AMD's driver can stall when the same resource is both the indirect-argument
     // source and a bound IB/SRV; give the draw a dedicated 20-byte argument buffer.
@@ -2491,11 +2527,11 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d NoDraw=%d IndexedProbe=%d TrivialPS=%d TrivialVS=%d DirectProbe=%d MinimalRS=%d NoVBRS=%d",
+        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d NoDraw=%d IndexedProbe=%d FixedArgs=%d TrivialPS=%d TrivialVS=%d DirectProbe=%d MinimalRS=%d NoVBRS=%d",
             g_cfg.meshScratchRing, kMovedSpace, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
             g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond, g_cfg.emuDropEveryN, g_cfg.emuNoDraw,
-            g_cfg.emuIndexedProbe, g_cfg.emulateTrivialPS, g_cfg.emulateTrivialVS, g_cfg.emuDirectProbe,
-            g_cfg.emuMinimalRS, g_cfg.emuNoVBRS);
+            g_cfg.emuIndexedProbe, g_cfg.emuFixedArgsProbe, g_cfg.emulateTrivialPS, g_cfg.emulateTrivialVS,
+            g_cfg.emuDirectProbe, g_cfg.emuMinimalRS, g_cfg.emuNoVBRS);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

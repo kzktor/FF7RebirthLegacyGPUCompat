@@ -67,6 +67,8 @@ struct Config {
     int emuNoDraw;             // record the emulated compute but skip the draw (diagnostic bisect)
     int emulateTrivialPS;      // build the emulation PSO with a no-input test PS (diagnostic bisect)
     int emulateTrivialVS;      // build the emulation PSO with a no-input test VS (diagnostic bisect)
+    int emuDirectProbe;        // draw 3 vertices directly with the emulation PSO (diagnostic bisect)
+    int emuMinimalRS;          // diagnostic PSO: replace the game root signature with an empty one
     int meshPerformanceDiagnostics;  // fence-verified GPU samples of emulated calls (1 sampled, 2 every call)
     int passPerformanceDiagnostics;  // seconds between sampled windows of per-pass GPU timestamps (0 off)
     int passResourceDiagnostics;     // 1: F12 opens a pass window that also logs targets and barriers and dumps textures

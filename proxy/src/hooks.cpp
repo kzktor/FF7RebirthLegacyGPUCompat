@@ -1915,6 +1915,11 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     if (sampled) MeshProfDispatch(cl, prof, false);
     ScratchUavBarrier(cl, sc);
     barrier(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, read);
+    if (g_cfg.emuNoDraw) {  // diagnostic: keep the compute path, skip the indexed draw
+        if (sampled) MeshProfEnd(cl, prof, sc.res);
+        if (pass + 1 == passes) barrier(read, D3D12_RESOURCE_STATE_COMMON);
+        continue;
+    }
     // The DRAW_INDEXED arguments live in the scratch header, which is also the index buffer and
     // the vertex SRV. AMD's driver can stall when the same resource is both the indirect-argument
     // source and a bound IB/SRV; give the draw a dedicated 20-byte argument buffer.
@@ -2411,9 +2416,9 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d",
+        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d DropN=%d NoDraw=%d",
             g_cfg.meshScratchRing, kMovedSpace, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
-            g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond, g_cfg.emuDropEveryN);
+            g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond, g_cfg.emuDropEveryN, g_cfg.emuNoDraw);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &o6, sizeof(o6));
         g_vrsTier = o6.VariableShadingRateTier;

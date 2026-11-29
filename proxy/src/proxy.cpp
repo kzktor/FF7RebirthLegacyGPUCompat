@@ -121,6 +121,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID) {
         if (g_cfg.meshScratchRing > 8) g_cfg.meshScratchRing = 8;
         g_cfg.emuDropEveryN = GetPrivateProfileIntW(L"legacygpu", L"EmuDropEveryN", 0, ini);
         if (g_cfg.emuDropEveryN < 0) g_cfg.emuDropEveryN = 0;
+        g_cfg.emuNoDraw = GetPrivateProfileIntW(L"legacygpu", L"EmuNoDraw", 0, ini);
         g_cfg.meshPerformanceDiagnostics = GetPrivateProfileIntW(L"legacygpu", L"MeshPerformanceDiagnostics", 0, ini);
         g_cfg.passPerformanceDiagnostics = GetPrivateProfileIntW(L"legacygpu", L"PassPerformanceDiagnostics", 0, ini);
         g_cfg.passResourceDiagnostics = GetPrivateProfileIntW(L"legacygpu", L"PassResourceDiagnostics", 0, ini);

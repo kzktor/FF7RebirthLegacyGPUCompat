@@ -1441,7 +1441,7 @@ static HRESULT RetryRootSignature(ID3D12Device* dev, UINT mask, const void* blob
         D3D12_ROOT_SIGNATURE_FLAGS flags = d.Flags;
         if (pass == 0) {
             D3D12_ROOT_PARAMETER1 vb = {D3D12_ROOT_PARAMETER_TYPE_SRV};
-            vb.Descriptor = {0, kEmuSpace, D3D12_ROOT_DESCRIPTOR_FLAG_DATA_VOLATILE};
+            vb.Descriptor = {0, kEmuSpace, D3D12_ROOT_DESCRIPTOR_FLAG_NONE};
             vb.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
             params.push_back(vb);
             flags &= ~D3D12_ROOT_SIGNATURE_FLAG_DENY_VERTEX_SHADER_ROOT_ACCESS;

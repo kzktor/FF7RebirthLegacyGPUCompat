@@ -1771,15 +1771,10 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     bool sampled = e->prof && MeshProfBegin(cl, e->prof, args != nullptr, x, y, z, passes, &prof);
     auto barrier = [&](D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) { ScratchBarrier(cl, sc, from, to); };
     const D3D12_RESOURCE_STATES read = kScratchRead;
-    // The scratch stays in the read state between calls. A list whose Close is hooked starts it
-    // from COMMON (buffers decay at ExecuteCommandLists completion) and returns it there at Close;
-    // others assume the read state an earlier call left it in.
-    D3D12_RESOURCE_STATES start = read;
-    if (*(void**)cl == g_closeVtbl.load(std::memory_order_relaxed) && s->liveScratch != &sc) {
-        if (s->liveScratch) ScratchBarrier(cl, *s->liveScratch, read, D3D12_RESOURCE_STATE_COMMON);
-        s->liveScratch = &sc;
-        start = D3D12_RESOURCE_STATE_COMMON;
-    }
+    // Every emulated call leaves the scratch in COMMON and starts the next one from COMMON.
+    // This removes the multi-list/bundle ambiguity about whether an earlier call left the
+    // scratch in the read state; an invalid StateBefore can hang the AMD command processor.
+    D3D12_RESOURCE_STATES start = D3D12_RESOURCE_STATE_COMMON;
     bool cacheRoots = g_cfg.optimizeMeshRootBindings && *(void**)cl == g_rootCacheVtbl.load(std::memory_order_relaxed) &&
                       !s->opaqueState;
     if (!cacheRoots) RestoreCompute(cl, s);
@@ -1851,6 +1846,7 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
         else if (!pass) cl->CopyBufferRegion(r.obs, slot * kObsBytes, sc.res, 0, 48);
         else if (pass + 1 == passes) cl->CopyBufferRegion(r.obs, slot * kObsBytes + 48, sc.res, 48, 16);
     }
+    if (pass + 1 == passes) barrier(read, D3D12_RESOURCE_STATE_COMMON);
     }
     o_IASetIndexBuffer(cl, s->hasIb ? &s->ib : nullptr);
     if (s->topo) o_IASetPrimitiveTopology(cl, s->topo);
@@ -2319,7 +2315,7 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: explicit UAV barrier + dedicated DRAW_INDEXED args buffer (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
+        Log("patch: UAV barrier + dedicated DRAW_INDEXED args + scratch always COMMON (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
             g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-", g_cfg.observeDemand,
             g_cfg.emuMaxCallsPerSecond);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};

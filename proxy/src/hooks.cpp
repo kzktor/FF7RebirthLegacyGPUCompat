@@ -80,6 +80,7 @@ struct EmuRes;
 struct Tokens {
     ID3D12PipelineState* pso = nullptr;
     ID3D12CommandSignature* sig = nullptr;
+    ID3D12CommandSignature* gameDrawSig = nullptr;  // the game's own DRAW_INDEXED signature
     EmuRes* emuRes = nullptr;  // mesh emulation scratch, see EmuResources
 };
 static std::mutex g_tokenMutex;
@@ -334,6 +335,7 @@ struct EmuRes {  // per device
     ID3D12Device* dev = nullptr;
     ID3D12RootSignature* minimalRS = nullptr;  // diagnostic PSO: no parameters at all
     ID3D12CommandSignature* drawSig = nullptr;
+    ID3D12CommandSignature* gameDrawSig = nullptr;  // the game's DRAW_INDEXED signature if it made one
     ID3D12CommandSignature* retrySig = nullptr;
     ID3D12Resource* retryArgs = nullptr;  // separate from the UAV scratch during retry dispatch
     ID3D12Resource* obs = nullptr;  // kObsSlots headers
@@ -576,6 +578,14 @@ static EmuRes* EmuResources(ID3D12Device* dev) {
     if (!rp) rp = new EmuRes(), rp->dev = dev;
     EmuRes& r = *rp;
     if (r.ready) return &r;
+    if (!r.gameDrawSig) {
+        Tokens& t = g_tokens[dev];
+        if (t.gameDrawSig) {
+            r.gameDrawSig = t.gameDrawSig;
+            r.gameDrawSig->AddRef();
+            Log("using the game's DRAW_INDEXED command signature %p", r.gameDrawSig);
+        }
+    }
     HRESULT hr = S_OK;
     if (!r.drawSig) {
         D3D12_INDIRECT_ARGUMENT_DESC arg = {D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED};
@@ -1143,6 +1153,15 @@ static HRESULT STDMETHODCALLTYPE H_CreateCommandSignature(ID3D12Device* dev, con
     }
     HRESULT hr = o_CreateCommandSignature(dev, d, rs, riid, out);
     Log("CreateCommandSignature stride=%u rs=%p args:%s -> hr=0x%08lx", d->ByteStride, rs, args, hr);
+    if (SUCCEEDED(hr) && out && *out && !mesh && !rs && d->NumArgumentDescs == 1 &&
+        d->pArgumentDescs[0].Type == D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED) {
+        std::lock_guard<std::mutex> lock(g_tokenMutex);
+        Tokens& t = g_tokens[dev];
+        if (!t.gameDrawSig) {
+            t.gameDrawSig = (ID3D12CommandSignature*)*out;
+            t.gameDrawSig->AddRef();
+        }
+    }
     // Without real mesh shaders the runtime still accepts DISPATCH_MESH signatures, so swap
     // them for the token even on success; executing one would hit unsupported hardware.
     if (mesh && out && (FAILED(hr) || g_realMeshTier == 0)) {
@@ -1981,7 +2000,7 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     o_IASetIndexBuffer(cl, &ib);
     o_IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if (sampled) MeshProfPreDraw(cl, prof);
-    o_ExecuteIndirect(cl, r.drawSig, 1, sc.args, 0, nullptr, 0);
+    o_ExecuteIndirect(cl, r.gameDrawSig ? r.gameDrawSig : r.drawSig, 1, sc.args, 0, nullptr, 0);
     if (sampled) MeshProfEnd(cl, prof, sc.res);
     ab.Transition.StateBefore = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
     ab.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;

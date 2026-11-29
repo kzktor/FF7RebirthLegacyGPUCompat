@@ -65,6 +65,7 @@ struct Config {
     int meshScratchRing;       // number of fixed scratch buffers rotated per call (1 = single)
     int emuDropEveryN;         // drop every Nth emulated call (diagnostic load test; 0 = off)
     int emuNoDraw;             // record the emulated compute but skip the draw (diagnostic bisect)
+    int emuIndexedProbe;       // direct DrawIndexedInstanced(3) from the scratch IB (diagnostic)
     int emulateTrivialPS;      // build the emulation PSO with a no-input test PS (diagnostic bisect)
     int emulateTrivialVS;      // build the emulation PSO with a no-input test VS (diagnostic bisect)
     int emuDirectProbe;        // draw 3 vertices directly with the emulation PSO (diagnostic bisect)

@@ -1741,9 +1741,12 @@ static void RestoreCompute(CL* cl, ListState* s) {
     s->graphicsDirty = ~0ull;
 }
 
+// The draw arguments now live in dedicated buffers; the scratch itself is only an index buffer,
+// a vertex SRV and (for feedback/retry copies) a copy source. Leaving it in INDIRECT_ARGUMENT as
+// well puts one resource into IB|SRV|INDIRECT|COPY_SOURCE at every draw, which AMD's command
+// processor can stall on.
 static const D3D12_RESOURCE_STATES kScratchRead = D3D12_RESOURCE_STATE_INDEX_BUFFER |
                                                   D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
-                                                  D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |
                                                   D3D12_RESOURCE_STATE_COPY_SOURCE;
 
 static void ScratchBarrier(CL* cl, const Scratch& sc, D3D12_RESOURCE_STATES from, D3D12_RESOURCE_STATES to) {

@@ -320,6 +320,7 @@ struct Scratch {
     ID3D12Resource* res = nullptr;
     ID3D12Resource* init = nullptr;  // upload copy of the header for each retry mode
     ID3D12Resource* args = nullptr;  // dedicated DRAW_INDEXED arguments (not aliased with IB/SRV)
+    ID3D12Resource* eiArgs = nullptr;  // mod-owned copy of the game's mesh DISPATCH arguments
     D3D12_GPU_VIRTUAL_ADDRESS va = 0;
     UINT64 bytes = 0, vbOff = 0;
     UINT icap = 0;         // index capacity, a multiple of 3
@@ -506,6 +507,10 @@ static Scratch* CreateScratch(EmuRes& r, UINT64 bytes, UINT icap, UINT64 vbOff) 
     if (SUCCEEDED(hr))
         hr = r.dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                             IID_PPV_ARGS(&sc->args));
+    rd.Width = sizeof(D3D12_DISPATCH_ARGUMENTS);
+    if (SUCCEEDED(hr))
+        hr = r.dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                            IID_PPV_ARGS(&sc->eiArgs));
     rd.Width = 8 * kInitStride;
     rd.Flags = D3D12_RESOURCE_FLAG_NONE;
     if (SUCCEEDED(hr))
@@ -529,6 +534,7 @@ static Scratch* CreateScratch(EmuRes& r, UINT64 bytes, UINT icap, UINT64 vbOff) 
     if (sc->res) sc->res->Release();
     if (sc->init) sc->init->Release();
     if (sc->args) sc->args->Release();
+    if (sc->eiArgs) sc->eiArgs->Release();
     delete sc;
     return nullptr;
 }
@@ -537,6 +543,7 @@ static void FreeScratch(Scratch* sc) {
     sc->res->Release();
     sc->init->Release();
     sc->args->Release();
+    sc->eiArgs->Release();
     delete sc;
 }
 
@@ -1832,9 +1839,27 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     if (sampled) MeshProfDispatch(cl, prof, true);
     if (pass)
         o_ExecuteIndirect(cl, r.retrySig, 1, r.retryArgs, 0, nullptr, 0);
-    else if (args)
-        o_ExecuteIndirect(cl, sig, maxCount, args, argsOff, count, countOff);  // the DISPATCH token
-    else
+    else if (args) {
+        // The game's mesh arguments live in a default-heap buffer that its own culling
+        // dispatches also write. Copy the 12-byte record into a mod-owned buffer so the
+        // compute EI reads a resource with no other producer/consumer in this list.
+        D3D12_RESOURCE_BARRIER ab[2] = {};
+        ab[0].Transition = {args, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT,
+                            D3D12_RESOURCE_STATE_COPY_SOURCE};
+        ab[1].Transition = {sc.eiArgs, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COMMON,
+                            D3D12_RESOURCE_STATE_COPY_DEST};
+        cl->ResourceBarrier(2, ab);
+        cl->CopyBufferRegion(sc.eiArgs, 0, args, argsOff, sizeof(D3D12_DISPATCH_ARGUMENTS));
+        ab[0].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        ab[0].Transition.StateAfter = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+        ab[1].Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+        ab[1].Transition.StateAfter = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+        cl->ResourceBarrier(2, ab);
+        o_ExecuteIndirect(cl, sig, maxCount, sc.eiArgs, 0, count, countOff);  // the DISPATCH token
+        ab[1].Transition.StateBefore = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+        ab[1].Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+        cl->ResourceBarrier(1, &ab[1]);
+    } else
         o_Dispatch(cl, x, y, z);
     if (sampled) MeshProfDispatch(cl, prof, false);
     ScratchUavBarrier(cl, sc);
@@ -2335,7 +2360,7 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: UAV barrier + args buffer + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
+        Log("patch: UAV barrier + args buffer + eiArgs copy + always COMMON + ring=%d + movedSpace=0x%x (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
             g_cfg.meshScratchRing, kMovedSpace, g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-",
             g_cfg.observeDemand, g_cfg.emuMaxCallsPerSecond);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};

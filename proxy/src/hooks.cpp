@@ -211,6 +211,7 @@ static bool FirstTime(const char* tag, const Hash& h) {
 // Loaded once before the first device is hooked and read-only afterwards.
 
 static std::unordered_map<std::string, std::vector<char>> g_replacements;
+static bool g_skipFix16;  // native 16-bit shader ops: the Pascal fix16 rewrites are unnecessary
 
 static void LoadReplacementShaders() {
     wchar_t dir[MAX_PATH], path[MAX_PATH];
@@ -228,6 +229,7 @@ static void LoadReplacementShaders() {
         fclose(f);
         std::string name;
         for (const wchar_t* c = fd.cFileName; *c; ++c) name += (char)*c;
+        if (g_skipFix16 && name.find(".emu") == std::string::npos) continue;  // keep the game's 16-bit shader
         g_replacements[name.substr(0, name.size() - 4)] = std::move(data);  // key: name without .cso
     } while (FindNextFileW(find, &fd));
     FindClose(find);
@@ -2324,6 +2326,10 @@ void InstallDeviceHooks(IUnknown* unk) {
         D3D12_FEATURE_DATA_D3D12_OPTIONS7 o7 = {};
         dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &o7, sizeof(o7));
         g_realMeshTier = o7.MeshShaderTier;
+        D3D12_FEATURE_DATA_D3D12_OPTIONS4 o4 = {};
+        dev->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &o4, sizeof(o4));
+        g_skipFix16 = o4.Native16BitShaderOpsSupported != 0;
+        if (g_skipFix16) Log("Native16BitShaderOpsSupported=1: skipping the fix16 replacements");
         // GPUs with mesh shaders run the game natively and need no converted shaders.
         bool refreshed = g_realMeshTier || RefreshShaders();
         if (g_replacements.empty()) LoadReplacementShaders();

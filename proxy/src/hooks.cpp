@@ -317,6 +317,7 @@ struct Scratch {
     EmuRes* owner;
     ID3D12Resource* res = nullptr;
     ID3D12Resource* init = nullptr;  // upload copy of the header for each retry mode
+    ID3D12Resource* args = nullptr;  // dedicated DRAW_INDEXED arguments (not aliased with IB/SRV)
     D3D12_GPU_VIRTUAL_ADDRESS va = 0;
     UINT64 bytes = 0, vbOff = 0;
     UINT icap = 0;         // index capacity, a multiple of 3
@@ -496,6 +497,11 @@ static Scratch* CreateScratch(EmuRes& r, UINT64 bytes, UINT icap, UINT64 vbOff) 
     if (FAILED(hr))
         hr = r.dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
                                             IID_PPV_ARGS(&sc->res));
+    rd.Width = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
+    rd.Flags = D3D12_RESOURCE_FLAG_NONE;
+    if (SUCCEEDED(hr))
+        hr = r.dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COMMON, nullptr,
+                                            IID_PPV_ARGS(&sc->args));
     rd.Width = 8 * kInitStride;
     rd.Flags = D3D12_RESOURCE_FLAG_NONE;
     if (SUCCEEDED(hr))
@@ -518,6 +524,7 @@ static Scratch* CreateScratch(EmuRes& r, UINT64 bytes, UINT icap, UINT64 vbOff) 
     Log("WARN: mesh emulation scratch of %llu bytes not created: hr=0x%08lx", bytes, hr);
     if (sc->res) sc->res->Release();
     if (sc->init) sc->init->Release();
+    if (sc->args) sc->args->Release();
     delete sc;
     return nullptr;
 }
@@ -525,6 +532,7 @@ static Scratch* CreateScratch(EmuRes& r, UINT64 bytes, UINT icap, UINT64 vbOff) 
 static void FreeScratch(Scratch* sc) {
     sc->res->Release();
     sc->init->Release();
+    sc->args->Release();
     delete sc;
 }
 
@@ -1816,14 +1824,28 @@ static bool InjectMesh(CL* cl, ListState* s, ID3D12CommandSignature* sig, UINT m
     if (sampled) MeshProfDispatch(cl, prof, false);
     ScratchUavBarrier(cl, sc);
     barrier(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, read);
+    // The DRAW_INDEXED arguments live in the scratch header, which is also the index buffer and
+    // the vertex SRV. AMD's driver can stall when the same resource is both the indirect-argument
+    // source and a bound IB/SRV; give the draw a dedicated 20-byte argument buffer.
+    D3D12_RESOURCE_BARRIER ab = {};
+    ab.Transition = {sc.args, D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_STATE_COMMON,
+                     D3D12_RESOURCE_STATE_COPY_DEST};
+    cl->ResourceBarrier(1, &ab);
+    cl->CopyBufferRegion(sc.args, 0, sc.res, 0, sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+    ab.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_DEST;
+    ab.Transition.StateAfter = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    cl->ResourceBarrier(1, &ab);
     o_SetPipelineState(cl, e->gfx);
     o_SetRootView[0][1](cl, e->param, sc.va + sc.vbOff);
     D3D12_INDEX_BUFFER_VIEW ib = {sc.va + kIbOff, sc.icap * 4, DXGI_FORMAT_R32_UINT};
     o_IASetIndexBuffer(cl, &ib);
     o_IASetPrimitiveTopology(cl, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     if (sampled) MeshProfPreDraw(cl, prof);
-    o_ExecuteIndirect(cl, r.drawSig, 1, sc.res, 0, nullptr, 0);
+    o_ExecuteIndirect(cl, r.drawSig, 1, sc.args, 0, nullptr, 0);
     if (sampled) MeshProfEnd(cl, prof, sc.res);
+    ab.Transition.StateBefore = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    ab.Transition.StateAfter = D3D12_RESOURCE_STATE_COMMON;
+    cl->ResourceBarrier(1, &ab);
     if (slot != UINT_MAX) {
         if (passes == 1) cl->CopyBufferRegion(r.obs, slot * kObsBytes, sc.res, 0, 64);
         else if (!pass) cl->CopyBufferRegion(r.obs, slot * kObsBytes, sc.res, 0, 48);
@@ -2297,7 +2319,7 @@ void InstallDeviceHooks(IUnknown* unk) {
             g_cfg.meshPerformanceDiagnostics, g_cfg.passPerformanceDiagnostics, g_cfg.passResourceDiagnostics,
             g_cfg.meshScratchMinMiB, g_cfg.meshScratchMaxMiB,
             g_cfg.meshScratchStepMiB, g_cfg.meshScratchShrinkSeconds);
-        Log("patch: explicit UAV barrier before the emulated indirect draw (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
+        Log("patch: explicit UAV barrier + dedicated DRAW_INDEXED args buffer (Vega TDR workaround), EmuTrace=%d SkipEmuMS=%s ObserveDemand=%d MaxCalls=%d",
             g_cfg.emuTrace, g_cfg.skipEmuMs[0] ? g_cfg.skipEmuMs : "-", g_cfg.observeDemand,
             g_cfg.emuMaxCallsPerSecond);
         D3D12_FEATURE_DATA_D3D12_OPTIONS6 o6 = {};
